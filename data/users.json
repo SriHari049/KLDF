@@ -1,0 +1,32 @@
+{
+  "admin": {
+    "uid": "540806ef-e284-41bd-8c38-475d41d841ef",
+    "full_name": "Administrator",
+    "role": "admin",
+    "status": "active",
+    "salt": "944bb797db1ac16ea14da54ffb6f126c",
+    "password_hash": "d1a1a1cea8cc3c2d0307547e2ab5d3a5e30fe033c65b9090fa61ef0481870dfb",
+    "created_at": "2026-02-28 16:18:24",
+    "last_login": "2026-03-02 14:29:51"
+  },
+  "pavan": {
+    "uid": "d2303fe3-aafd-4087-af16-52e21aa1425a",
+    "full_name": "Dasari Pavan",
+    "role": "analyst",
+    "status": "active",
+    "salt": "cf5f56c3a7b51f97770d4a8b29353c60",
+    "password_hash": "8544f52fc185abeaa5edf2b5a9b27c3a09067e8342627ee03aaa8be9597d8aa5",
+    "created_at": "2026-03-02 12:26:27",
+    "last_login": "2026-03-02 12:38:20"
+  },
+  "suite": {
+    "uid": "7a86211d-cccf-44a7-ad90-2b51ee358d4f",
+    "full_name": "kldf",
+    "role": "viewer",
+    "status": "pending",
+    "salt": "732c08018fd410cb06d20881d6a5661c",
+    "password_hash": "a8edc37d8a50880424bd251f5d38fae1a023d4b15fa4f6c9a77f4daf944e1d74",
+    "created_at": "2026-03-02 14:08:41",
+    "last_login": null
+  }
+}

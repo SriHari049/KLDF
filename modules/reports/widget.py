@@ -1,0 +1,331 @@
+"""
+KLDF Suite – Module 6: Reports
+Centralized report manager – lists all generated PDFs, allows preview and re-export
+"""
+import os
+import glob
+import datetime
+from PyQt5.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
+    QTableWidgetItem, QGroupBox, QFileDialog, QMessageBox, QHeaderView,
+    QAbstractItemView, QFrame, QLineEdit
+)
+from PyQt5.QtCore import Qt, QTimer, QFileSystemWatcher
+from PyQt5.QtGui import QColor
+
+from core.auth import log_action
+
+# ── Well-known reports folders to scan ───────────────────────────────────
+SEARCH_ROOTS = [
+    os.path.expanduser("~/Documents"),
+    os.path.expanduser("~/Desktop"),
+    os.path.join(os.path.expanduser("~"), "Downloads"),
+]
+
+
+def _scan_reports():
+    """Return list of dicts for all PDF files found in search roots."""
+    found = []
+    for root in SEARCH_ROOTS:
+        if not os.path.isdir(root):
+            continue
+        for path in glob.glob(os.path.join(root, "*.pdf")):
+            try:
+                stat = os.stat(path)
+                found.append({
+                    "path":     path,
+                    "name":     os.path.basename(path),
+                    "size_kb":  stat.st_size // 1024,
+                    "modified": datetime.datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                    "folder":   os.path.dirname(path),
+                })
+            except Exception:
+                pass
+    return sorted(found, key=lambda x: x["modified"], reverse=True)
+
+
+class ReportsWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._reports = []
+        self._build_ui()
+        self._refresh()
+
+        # Auto-refresh every 15s
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._refresh)
+        self._timer.start(15000)
+
+    def _build_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(10)
+
+        # Module-specific Premium Stylesheet
+        self.setStyleSheet("""
+            QGroupBox {
+                border: 1px solid #1E293B;
+                border-radius: 8px;
+                margin-top: 14px;
+                padding-top: 14px;
+                font-size: 12px;
+                font-weight: 800;
+                color: #38BDF8;
+                background-color: rgba(15, 23, 42, 0.3);
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 12px; top: 0px;
+                padding: 0 6px;
+                letter-spacing: 1px;
+            }
+            QLabel {
+                font-size: 13px;
+                color: #E2E8F0;
+            }
+            QPushButton {
+                background-color: #0F172A;
+                border: 1px solid #1E293B;
+                border-radius: 6px;
+                color: #38BDF8;
+                font-size: 13px;
+                font-weight: 600;
+                padding: 8px 16px;
+            }
+            QPushButton:hover {
+                background-color: #1E293B;
+                border-color: #38BDF8;
+                color: #E0F2FE;
+            }
+            #dangerBtn {
+                background: rgba(153, 27, 27, 0.1);
+                color: #F87171;
+                border-color: rgba(248, 113, 113, 0.3);
+            }
+            #dangerBtn:hover {
+                background: #7F1D1D;
+                color: #FECACA;
+                border-color: #F87171;
+            }
+            QTableWidget {
+                background-color: #04060A;
+                border: 1px solid #1E293B;
+                font-size: 13px;
+                border-radius: 6px;
+            }
+            QTableWidget::item {
+                padding: 10px 12px;
+                border-bottom: 1px solid #1E293B;
+            }
+            QTableWidget::item:selected {
+                background-color: rgba(2, 132, 199, 0.2);
+                color: #38BDF8;
+            }
+            QHeaderView::section {
+                background-color: #0F172A;
+                color: #94A3B8;
+                font-size: 11px;
+                font-weight: 800;
+                padding: 10px 12px;
+                border: none;
+                border-bottom: 1px solid #1E293B;
+                border-right: 1px solid #1E293B;
+                text-transform: uppercase;
+            }
+            QLineEdit {
+                background-color: #0F172A;
+                color: #E2E8F0;
+                border: 1px solid #334155;
+                font-size: 13px;
+                font-weight: 500;
+                padding: 8px 12px;
+                border-radius: 6px;
+            }
+            QLineEdit:focus {
+                border-color: #38BDF8;
+                background-color: #1E293B;
+            }
+        """)
+
+        # Info banner
+        info = QLabel(
+            "  📁  All PDF reports generated by KLDF Suite modules are listed below. "
+            "KLDF reports are saved in your Documents or Desktop folder during generation."
+        )
+        info.setObjectName("infoLabel")
+        info.setWordWrap(True)
+        root.addWidget(info)
+
+        # Search + buttons
+        ctrl_row = QHBoxLayout()
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search reports by name...")
+        self.search_input.textChanged.connect(self._apply_filter)
+        refresh_btn = QPushButton("↻  Refresh")
+        refresh_btn.clicked.connect(self._refresh)
+        add_folder_btn = QPushButton("+ Add Folder")
+        add_folder_btn.clicked.connect(self._add_folder)
+
+        ctrl_row.addWidget(QLabel("Filter:"))
+        ctrl_row.addWidget(self.search_input, 1)
+        ctrl_row.addWidget(refresh_btn)
+        ctrl_row.addWidget(add_folder_btn)
+        root.addLayout(ctrl_row)
+
+        # Table
+        group = QGroupBox("Generated Reports")
+        gl = QVBoxLayout(group)
+        gl.setContentsMargins(6, 6, 6, 6)
+
+        self.table = QTableWidget()
+        self.table.setColumnCount(4)
+        self.table.setHorizontalHeaderLabels(["Report Name", "Size (KB)", "Last Modified", "Location"])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.doubleClicked.connect(self._open_report)
+        gl.addWidget(self.table)
+
+        btn_row = QHBoxLayout()
+        self.count_label = QLabel("0 reports found")
+        self.count_label.setStyleSheet("color:#5A7A9A; font-size:11px;")
+        open_btn = QPushButton("📄  Open Selected")
+        open_btn.clicked.connect(self._open_report)
+        reveal_btn = QPushButton("📂  Show in Folder")
+        reveal_btn.clicked.connect(self._reveal_in_folder)
+        delete_btn = QPushButton("🗑  Delete Selected")
+        delete_btn.setObjectName("dangerBtn")
+        delete_btn.clicked.connect(self._delete_report)
+        btn_row.addWidget(self.count_label)
+        btn_row.addStretch()
+        btn_row.addWidget(open_btn)
+        btn_row.addWidget(reveal_btn)
+        btn_row.addWidget(delete_btn)
+        gl.addLayout(btn_row)
+
+        root.addWidget(group)
+
+        # Quick generate button
+        gen_frame = QGroupBox("Quick Generate")
+        gen_layout = QHBoxLayout(gen_frame)
+        gen_layout.addWidget(QLabel("Generate a summary report across all modules:"))
+        gen_layout.addStretch()
+        gen_btn = QPushButton("📋  Generate Summary Report")
+        gen_btn.clicked.connect(self._generate_summary)
+        gen_layout.addWidget(gen_btn)
+        root.addWidget(gen_frame)
+
+    def _refresh(self):
+        self._reports = _scan_reports()
+        self._populate(self._reports)
+
+    def _populate(self, reports):
+        self.table.setRowCount(0)
+        for r in reports:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            name_item = QTableWidgetItem(r["name"])
+            name_item.setForeground(QColor("#38BDF8"))
+            self.table.setItem(row, 0, name_item)
+            self.table.setItem(row, 1, QTableWidgetItem(str(r["size_kb"])))
+            self.table.setItem(row, 2, QTableWidgetItem(r["modified"]))
+            self.table.setItem(row, 3, QTableWidgetItem(r["folder"]))
+            for col in range(1, 4):
+                item = self.table.item(row, col)
+                if item:
+                    item.setForeground(QColor("#64748B"))
+        self.count_label.setText(f"{len(reports)} reports found")
+
+    def _apply_filter(self, text):
+        if not text:
+            self._populate(self._reports)
+        else:
+            filtered = [r for r in self._reports if text.lower() in r["name"].lower()]
+            self._populate(filtered)
+
+    def _get_selected_path(self):
+        rows = self.table.selectedItems()
+        if not rows:
+            return None
+        row_idx = rows[0].row()
+        # Find match in _reports by name shown
+        name = self.table.item(row_idx, 0).text()
+        for r in self._reports:
+            if r["name"] == name:
+                return r["path"]
+        return None
+
+    def _open_report(self, *_):
+        path = self._get_selected_path()
+        if not path:
+            QMessageBox.information(self, "No Selection", "Select a report to open.")
+            return
+        import subprocess
+        try:
+            os.startfile(path)
+        except AttributeError:
+            subprocess.run(["xdg-open", path])
+        log_action("REPORTS", f"Opened report: {path}")
+
+    def _reveal_in_folder(self):
+        path = self._get_selected_path()
+        if not path:
+            return
+        import subprocess
+        try:
+            subprocess.run(["explorer", "/select,", os.path.normpath(path)])
+        except Exception:
+            pass
+
+    def _delete_report(self):
+        path = self._get_selected_path()
+        if not path:
+            return
+        reply = QMessageBox.question(
+            self, "Delete Report",
+            f"Permanently delete:\n{os.path.basename(path)}?",
+            QMessageBox.Yes | QMessageBox.No
+        )
+        if reply == QMessageBox.Yes:
+            try:
+                os.remove(path)
+                log_action("REPORTS", f"Deleted report: {path}")
+                self._refresh()
+            except Exception as e:
+                QMessageBox.critical(self, "Error", str(e))
+
+    def _add_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Add Reports Folder")
+        if folder:
+            SEARCH_ROOTS.append(folder)
+            self._refresh()
+
+    def _generate_summary(self):
+        dest = QFileDialog.getSaveFileName(
+            self, "Save Summary Report", "KLDF_Summary_Report.pdf", "PDF Files (*.pdf)"
+        )[0]
+        if not dest:
+            return
+        from core.report_engine import generate_pdf
+        from core.auth import get_current_user
+
+        rows = [["Report Name", "Size (KB)", "Modified"]]
+        for r in self._reports[:40]:
+            rows.append([r["name"], str(r["size_kb"]), r["modified"]])
+
+        user = get_current_user()
+        generate_pdf(
+            title="KLDF Suite – Module Activity Summary",
+            sections=[
+                {"heading": "Overview", "type": "text",
+                 "content": f"Total reports generated: {len(self._reports)}\n"
+                            f"Scan timestamp: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"},
+                {"heading": "Report Inventory", "type": "table", "content": rows},
+            ],
+            output_path=dest,
+            operator=user["full_name"] if user else "Unknown",
+            module="Reports"
+        )
+        QMessageBox.information(self, "Done", f"Summary report saved to:\n{dest}")
+        self._refresh()
